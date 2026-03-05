@@ -1,0 +1,166 @@
+
+
+
+
+
+
+
+
+
+
+
+---
+title: "Netflix Stock Price Prediction Dashboard"
+output: 
+  flexdashboard::flex_dashboard:
+    orientation: rows
+    vertical_layout: fill
+runtime: shiny
+---
+
+```{r setup, include=FALSE}
+library(flexdashboard)
+library(caret)
+library(randomForest)
+library(xgboost)
+library(TTR)
+library(lubridate)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+
+# Load Data
+netflix <- read.csv(
+  "C:/Users/Wandon/Desktop/General/Dvoc/Dvoc/R--programming/R -Programming Project Work/(NFLX) Stock Price 2002-2025.csv",
+  stringsAsFactors = FALSE
+)
+
+# Date Formatting
+netflix$Date <- as.Date(netflix$Date, format = "%d-%b-%y")
+netflix <- netflix[!is.na(netflix$Date), ]
+
+# Convert to Numeric
+numeric_cols <- c("Open","High","Low","Close","Adj.Close","Volume")
+for(col in numeric_cols){
+  netflix[[col]] <- as.numeric(gsub(",", "", netflix[[col]]))
+}
+
+netflix <- na.omit(netflix)
+netflix <- netflix[order(netflix$Date), ]
+
+# Technical Indicators
+netflix$SMA10 <- SMA(netflix$Close, n = 10)
+netflix$SMA50 <- SMA(netflix$Close, n = 50)
+netflix$RSI   <- RSI(netflix$Close, n = 14)
+
+# Lag Features
+netflix$Lag_Close  <- lag(netflix$Close, 1)
+netflix$Lag_SMA10  <- lag(netflix$SMA10, 1)
+netflix$Lag_SMA50  <- lag(netflix$SMA50, 1)
+netflix$Lag_RSI    <- lag(netflix$RSI, 1)
+netflix$Lag_Volume <- lag(netflix$Volume, 1)
+
+netflix <- na.omit(netflix)
+
+# Train-Test Split
+set.seed(123)
+split_index <- floor(0.8 * nrow(netflix))
+train_data <- netflix[1:split_index, ]
+test_data  <- netflix[(split_index+1):nrow(netflix), ]
+
+# Random Forest Model
+rf_model <- randomForest(
+  Close ~ Lag_Close + Lag_SMA10 + Lag_SMA50 + Lag_RSI + Lag_Volume,
+  data = train_data,
+  ntree = 300
+)
+
+rf_pred <- predict(rf_model, test_data)
+
+# XGBoost Model
+features <- c("Lag_Close","Lag_SMA10","Lag_SMA50","Lag_RSI","Lag_Volume")
+
+train_x <- as.matrix(train_data[, features])
+test_x  <- as.matrix(test_data[, features])
+
+train_y <- train_data$Close
+test_y  <- test_data$Close
+
+xgb_model <- xgboost(
+  data = train_x,
+  label = train_y,
+  nrounds = 300,
+  objective = "reg:squarederror",
+  verbose = 0
+)
+
+xgb_pred <- predict(xgb_model, test_x)
+
+# Comparison Data
+comparison <- data.frame(
+  Date = test_data$Date,
+  Actual = test_data$Close,
+  RandomForest = rf_pred,
+  XGBoost = xgb_pred
+)
+
+comparison_long <- pivot_longer(
+  comparison,
+  cols = -Date,
+  names_to = "Model",
+  values_to = "Price"
+)
+```
+
+Row
+-------------------------------------
+
+### Model Performance
+
+```{r}
+rmse_rf <- sqrt(mean((rf_pred - test_data$Close)^2))
+rmse_xgb <- sqrt(mean((xgb_pred - test_y)^2))
+
+valueBox(rmse_rf, caption = "Random Forest RMSE", color = "blue")
+valueBox(rmse_xgb, caption = "XGBoost RMSE", color = "green")
+```
+
+Row
+-------------------------------------
+
+### Actual vs Predicted
+
+```{r}
+renderPlot({
+ggplot(comparison_long, aes(x = Date, y = Price, color = Model)) +
+  geom_line(size = 1) +
+  labs(
+    title = "Netflix Stock Price Prediction",
+    x = "Date",
+    y = "Closing Price"
+  ) +
+  theme_minimal()
+})
+```
+
+Row
+-------------------------------------
+
+### Feature Importance (Random Forest)
+
+```{r}
+renderPlot({
+varImpPlot(rf_model)
+})
+```
+
+
+
+
+
+
+
+
+
+
+
